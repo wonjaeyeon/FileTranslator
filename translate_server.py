@@ -12,6 +12,8 @@ import time
 import threading
 import uuid
 import logging
+import os
+from pathlib import Path
 
 # openpyxl이 포함된 Excel에서 .mpo 이미지(멀티 사진 JPEG 변형)를 저장할 때
 # MIME 타입이 등록되어 있지 않으면 KeyError('.mpo')가 발생한다.
@@ -27,6 +29,13 @@ except Exception as exc:  # 기본 기능은 유지하고, 문제 발생 시 로
 
 app = Flask(__name__)
 CORS(app)
+
+# 저장 경로 설정
+STORAGE_ROOT = Path(os.environ.get('STORAGE_ROOT', Path.cwd()))
+TMP_DIR = STORAGE_ROOT / 'tmp'
+OUTPUT_DIR = Path(os.environ.get('OUTPUT_DIR', STORAGE_ROOT / 'translated'))
+TMP_DIR.mkdir(parents=True, exist_ok=True)
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # 번역 작업 상태 저장
 translation_jobs = {}
@@ -514,7 +523,7 @@ def run_translation(job_id, input_path, output_path, direction, preserve_english
         translation_jobs[job_id]['status'] = 'completed'
         translation_jobs[job_id]['progress'] = 100
         translation_jobs[job_id]['message'] = '번역 완료'
-        translation_jobs[job_id]['result_path'] = result_path
+        translation_jobs[job_id]['result_path'] = str(result_path)
         
         # 임시 파일 정리
         import os
@@ -540,24 +549,19 @@ def extract_words():
             return jsonify({'error': '파일이 선택되지 않았습니다.'}), 400
 
         # 파일 저장 - tmp 디렉토리 생성 및 원본 파일 완전 복사
-        import os
         import openpyxl
         import shutil
 
         unique_id = str(uuid.uuid4())[:8]
 
-        # tmp 디렉토리 생성
-        tmp_dir = os.path.join(os.getcwd(), 'tmp')
-        os.makedirs(tmp_dir, exist_ok=True)
-
         input_filename = f"input_{unique_id}_{file.filename}"
-        input_path = os.path.join(tmp_dir, input_filename)
+        input_path = TMP_DIR / input_filename
 
         file.save(input_path)
 
         # 파일 보존을 위해 복사본 생성 (모든 요소 보장)
         backup_filename = f"backup_{unique_id}_{file.filename}"
-        backup_path = os.path.join(tmp_dir, backup_filename)
+        backup_path = TMP_DIR / backup_filename
         shutil.copy2(input_path, backup_path)
 
         print(f"원본 파일 저장: {input_path}")
@@ -620,7 +624,7 @@ def extract_words():
             'word_list': word_list,
             'gpt_prompt': gpt_prompt,
             'job_id': unique_id,
-            'backup_path': backup_path  # 백업 파일 경로 전달
+            'backup_path': str(backup_path)  # 백업 파일 경로 전달
         })
 
     except Exception as e:
@@ -700,14 +704,11 @@ def process_gpt_translation():
 
         # tmp 디렉토리에서 백업 파일 찾기 및 번역 파일 생성
         import openpyxl
-        import os
         import shutil
         import glob
 
-        tmp_dir = os.path.join(os.getcwd(), 'tmp')
-
         # job_id로 백업 파일 찾기
-        backup_pattern = os.path.join(tmp_dir, f"backup_{job_id}_*.xlsx")
+        backup_pattern = str(TMP_DIR / f"backup_{job_id}_*.xlsx")
         backup_files = glob.glob(backup_pattern)
 
         if not backup_files:
@@ -717,7 +718,7 @@ def process_gpt_translation():
 
         # 출력 파일 생성 (백업 파일을 완전히 복사)
         output_filename = f"translated_{job_id}.xlsx"
-        output_path = os.path.join(os.getcwd(), output_filename)
+        output_path = OUTPUT_DIR / output_filename
 
         shutil.copy2(backup_path, output_path)
         print(f"백업 파일에서 번역 파일 생성: {backup_path} -> {output_path}")
@@ -839,7 +840,7 @@ def process_gpt_translation():
             'message': 'GPT 번역 완료',
             'output_filename': output_filename,
             'original_filename': 'translated_file.xlsx',
-            'result_path': output_path
+            'result_path': str(output_path)
         }
 
         return jsonify({
@@ -888,14 +889,12 @@ def translate_excel():
             return jsonify({'error': '파일이 선택되지 않았습니다.'}), 400
 
         # 파일 저장
-        import os
-
         unique_id = str(uuid.uuid4())[:8]
         input_filename = f"input_{unique_id}_{file.filename}"
         output_filename = f"translated_{unique_id}_{file.filename}"
 
-        input_path = os.path.join(os.getcwd(), input_filename)
-        output_path = os.path.join(os.getcwd(), output_filename)
+        input_path = str(TMP_DIR / input_filename)
+        output_path = str(OUTPUT_DIR / output_filename)
 
         file.save(input_path)
 
@@ -906,7 +905,8 @@ def translate_excel():
             'progress': 0,
             'message': '번역 준비 중...',
             'output_filename': output_filename,
-            'original_filename': file.filename
+            'original_filename': file.filename,
+            'result_path': output_path
         }
 
         # 백그라운드에서 번역 실행
@@ -959,10 +959,13 @@ def get_translation_status(job_id):
 def download_file(file_id, filename):
     try:
         from flask import send_file
-        import os
-        
-        file_path = os.path.join(os.getcwd(), filename)
-        
+
+        job = translation_jobs.get(file_id)
+        if job and job.get('result_path'):
+            file_path = job['result_path']
+        else:
+            file_path = str(OUTPUT_DIR / filename)
+
         if not os.path.exists(file_path):
             return jsonify({'error': '파일을 찾을 수 없습니다.'}), 404
         
@@ -973,7 +976,8 @@ def download_file(file_id, filename):
             except:
                 pass
         
-        response = send_file(file_path, as_attachment=True, download_name=filename.replace(f'translated_{file_id}_', ''))
+        download_name = os.path.basename(file_path)
+        response = send_file(file_path, as_attachment=True, download_name=download_name.replace(f'translated_{file_id}_', ''))
         
         # 파일 전송 후 정리 (1초 후)
         import threading

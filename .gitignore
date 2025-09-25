@@ -39,6 +39,7 @@ input_*.xlsx
 input_*.xls
 output_*.xlsx
 output_*.xls
+translated/
 
 # Sample files
 sample-*.xlsx

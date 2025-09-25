@@ -1,3 +1,9 @@
+const API_BASE = (window.FILE_TRANSLATOR_API_BASE || `${window.location.protocol}//${window.location.hostname}:5001`).replace(/\/+$, '');
+const apiUrl = (path) => {
+    const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+    return `${API_BASE}${normalizedPath}`;
+};
+
 class FileTranslator {
     constructor() {
         this.currentFile = null;
@@ -220,7 +226,7 @@ class FileTranslator {
         this.updateProgress('Python 번역기로 파일 업로드 중...', 5);
 
         try {
-            const response = await fetch('http://localhost:5001/translate-excel', {
+            const response = await fetch(apiUrl('/translate-excel'), {
                 method: 'POST',
                 body: formData
             });
@@ -252,7 +258,7 @@ class FileTranslator {
     async monitorTranslationProgress(jobId) {
         const checkStatus = async () => {
             try {
-                const response = await fetch(`http://localhost:5001/translation-status/${jobId}`);
+                const response = await fetch(apiUrl(`/translation-status/${jobId}`));
                 if (!response.ok) {
                     throw new Error('상태 조회 실패');
                 }
@@ -264,7 +270,7 @@ class FileTranslator {
                 
                 if (status.status === 'completed') {
                     // 번역 완료
-                    this.translatedFileUrl = `http://localhost:5001/download/${status.file_id}/${status.download_filename}`;
+                    this.translatedFileUrl = apiUrl(`/download/${status.file_id}/${status.download_filename}`);
                     this.translatedFileName = status.download_filename.replace(`translated_${status.file_id}_`, '');
                     this.showDownloadArea();
                     return;
@@ -406,7 +412,7 @@ class FileTranslator {
             const translationDirection = direction === 'ko-to-zh' ? 'ko-zh' : 'zh-ko';
             
             try {
-                const response = await fetch('http://localhost:5001/translate', {
+                const response = await fetch(apiUrl('/translate'), {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
@@ -866,7 +872,7 @@ class FileTranslator {
             formData.append('file', this.currentFile);
             formData.append('direction', this.getDirection());
 
-            const response = await fetch('http://localhost:5001/extract-words', {
+            const response = await fetch(apiUrl('/extract-words'), {
                 method: 'POST',
                 body: formData
             });
@@ -957,7 +963,7 @@ class FileTranslator {
                 add_new_sheet: document.getElementById('addToNewSheet').checked
             };
 
-            const response = await fetch('http://localhost:5001/process-gpt-translation', {
+            const response = await fetch(apiUrl('/process-gpt-translation'), {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json'
@@ -971,7 +977,7 @@ class FileTranslator {
                 applyBtn.textContent = '번역 적용 완료';
 
                 // 다운로드 영역 표시
-                this.translatedFileUrl = `http://localhost:5001/download/${result.job_id}/${encodeURIComponent('translated_' + result.job_id + '.xlsx')}`;
+                this.translatedFileUrl = apiUrl(`/download/${result.job_id}/${encodeURIComponent('translated_' + result.job_id + '.xlsx')}`);
                 this.translatedFileName = `translated_${this.currentFile.name}`;
 
                 document.getElementById('downloadArea').classList.remove('hidden');

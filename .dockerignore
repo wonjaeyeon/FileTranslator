@@ -1,0 +1,13 @@
+venv
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.git
+.gitignore
+.tmp
+*.log
+translated_*.xlsx
+input_*.xlsx
+tmp/*
+.DS_Store

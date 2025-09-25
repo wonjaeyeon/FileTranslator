@@ -1,0 +1,19 @@
+version: "3.9"
+
+services:
+  file-translator:
+    build: .
+    container_name: file-translator
+    ports:
+      - "8000:8000"
+      - "5001:5001"
+    environment:
+      HEADLESS: "true"
+      TRANSLATE_HOST: "0.0.0.0"
+      TRANSLATE_PORT: "5001"
+      WEB_HOST: "0.0.0.0"
+      WEB_PORT: "8000"
+    volumes:
+      - ./tmp:/app/tmp
+      - ./translated:/app/translated
+    restart: unless-stopped
