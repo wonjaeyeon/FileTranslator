@@ -11,6 +11,19 @@ import json
 import time
 import threading
 import uuid
+import logging
+
+# openpyxl이 포함된 Excel에서 .mpo 이미지(멀티 사진 JPEG 변형)를 저장할 때
+# MIME 타입이 등록되어 있지 않으면 KeyError('.mpo')가 발생한다.
+# 서버 시작 시 한 번만 등록해서 모든 저장 경로에서 재사용한다.
+try:
+    from openpyxl.packaging import manifest as openpyxl_manifest
+    openpyxl_manifest.mimetypes.add_type('image/jpeg', '.mpo')
+    openpyxl_manifest.mimetypes.add_type('image/jpeg', '.MPO')
+except Exception as exc:  # 기본 기능은 유지하고, 문제 발생 시 로그만 남긴다.
+    logging.getLogger(__name__).warning(
+        "Failed to register .mpo mime type: %s", exc
+    )
 
 app = Flask(__name__)
 CORS(app)
@@ -641,79 +654,45 @@ def process_gpt_translation():
         print(f"GPT 응답 파싱 시작")
         print(f"GPT 응답 샘플: {gpt_response[:200]}...")
 
-        # < 로 시작하는 항목들을 찾아서 파싱
+        # <시트!셀, 원본텍스트> -> 번역텍스트 형태 파싱
         import re
 
-        # <Sheet1!XXX, 원본텍스트> -> 번역텍스트 패턴 찾기
-        # 줄바꿈이 있어도 처리할 수 있도록 DOTALL 플래그 사용
-        pattern = r'<(Sheet\d*![A-Z]+\d+),\s*([^>]+)>\s*->\s*([^\n<]+)'
+        entry_pattern = re.compile(
+            r'<([^,>]+![A-Z]+\d+),\s*(.*?)>\s*->\s*(.*?)'
+            r'(?=(?:\s*<[^,>]+![A-Z]+\d+,\s*.*?>\s*->)|\s*$)',
+            re.DOTALL
+        )
 
-        matches = re.findall(pattern, gpt_response, re.DOTALL)
+        for i, match in enumerate(entry_pattern.finditer(gpt_response)):
+            cell_address = match.group(1).strip()
+            original_text = match.group(2).strip().replace('\n', ' ')
+            translated_text = match.group(3).strip()
 
-        print(f"정규표현식으로 찾은 매칭: {len(matches)}개")
-
-        for i, (cell_address, original_text, translated_text) in enumerate(matches):
-            # 줄바꿈과 공백 정리
-            original_text = original_text.strip().replace('\n', ' ')
-            translated_text = translated_text.strip()
+            if not cell_address or not translated_text:
+                continue
 
             translation_map[cell_address] = translated_text
-            print(f"  → 번역 매핑 {i+1}: {cell_address} = '{translated_text}'")
+            if i < 10:
+                print(f"  → 번역 매핑 {i+1}: {cell_address} = '{translated_text}'")
 
-        # 정규표현식이 실패한 경우 기존 방식으로 백업 처리
+        print(f"정규표현식으로 찾은 매칭: {len(translation_map)}개")
+
+        # 정규표현식이 실패한 경우 간단한 라인 파싱 백업
         if len(translation_map) == 0:
-            print("정규표현식 파싱 실패, 기존 방식으로 백업 처리")
-            lines = gpt_response.strip().split('\n')
-
-            current_entry = ""
-            for line in lines:
+            print("정규표현식 파싱 실패, 라인 기반 백업 처리")
+            for line in gpt_response.strip().split('\n'):
                 line = line.strip()
-                if not line:
+                if not line or ' -> ' not in line:
                     continue
 
-                # 새로운 항목 시작 (<Sheet로 시작)
-                if line.startswith('<Sheet'):
-                    # 이전 항목 처리
-                    if current_entry and ' -> ' in current_entry:
-                        try:
-                            parts = current_entry.split(' -> ', 1)
-                            left_part = parts[0].strip()
-                            translated_text = parts[1].strip()
+                left_part, translated_text = line.split(' -> ', 1)
+                if left_part.startswith('<') and '>' in left_part:
+                    bracket_content = left_part[1:left_part.find('>')]
+                    if ', ' in bracket_content:
+                        cell_address, _ = bracket_content.split(', ', 1)
+                        translation_map[cell_address] = translated_text.strip()
 
-                            if left_part.startswith('<') and '>' in left_part:
-                                end_bracket = left_part.find('>')
-                                if end_bracket != -1:
-                                    bracket_content = left_part[1:end_bracket]
-                                    if ', ' in bracket_content:
-                                        cell_address, original_text = bracket_content.split(', ', 1)
-                                        translation_map[cell_address] = translated_text
-                                        print(f"  → 백업 매핑: {cell_address} = {translated_text}")
-                        except Exception as e:
-                            print(f"백업 파싱 오류: {current_entry} - {e}")
-
-                    # 새 항목 시작
-                    current_entry = line
-                else:
-                    # 기존 항목에 추가 (줄바꿈된 내용)
-                    current_entry += " " + line
-
-            # 마지막 항목 처리
-            if current_entry and ' -> ' in current_entry:
-                try:
-                    parts = current_entry.split(' -> ', 1)
-                    left_part = parts[0].strip()
-                    translated_text = parts[1].strip()
-
-                    if left_part.startswith('<') and '>' in left_part:
-                        end_bracket = left_part.find('>')
-                        if end_bracket != -1:
-                            bracket_content = left_part[1:end_bracket]
-                            if ', ' in bracket_content:
-                                cell_address, original_text = bracket_content.split(', ', 1)
-                                translation_map[cell_address] = translated_text
-                                print(f"  → 백업 매핑 (마지막): {cell_address} = {translated_text}")
-                except Exception as e:
-                    print(f"백업 파싱 오류 (마지막): {current_entry} - {e}")
+            print(f"라인 파싱으로 찾은 매칭: {len(translation_map)}개")
 
         print(f"파싱된 번역 맵: {len(translation_map)}개 항목")
         for addr, trans in list(translation_map.items())[:5]:  # 처음 5개만 출력
