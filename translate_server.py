@@ -557,6 +557,11 @@ def extract_words():
         print(f"엑셀 파일 시트 목록: {workbook.sheetnames}")
 
         for sheet_name in workbook.sheetnames:
+            # 번역된 시트들은 텍스트 추출에서 제외
+            if any(suffix in sheet_name.lower() for suffix in ['_중문', '_translated', '_chinese']):
+                print(f"시트 '{sheet_name}' - 번역된 시트로 판단하여 텍스트 추출에서 제외")
+                continue
+
             sheet = workbook[sheet_name]
             print(f"시트 '{sheet_name}' 처리 중...")
 
@@ -612,13 +617,20 @@ def extract_words():
 @app.route('/process-gpt-translation', methods=['POST'])
 def process_gpt_translation():
     """GPT 번역 결과를 받아서 엑셀 파일 번역 수행"""
+    print("=== GPT 번역 처리 시작 ===")
     try:
+        print("1. 요청 데이터 파싱 중...")
         data = request.json
+        print(f"2. 데이터 수신: {data is not None}")
+
         gpt_response = data.get('gpt_response', '')
         job_id = data.get('job_id')  # extract-words에서 받은 job_id 사용
         direction = data.get('direction', 'ko-zh')
         preserve_english = data.get('preserve_english', True)
         add_new_sheet = data.get('add_new_sheet', True)
+
+        print(f"3. 파라미터: job_id={job_id}, direction={direction}")
+        print(f"4. GPT 응답 길이: {len(gpt_response) if gpt_response else 0}")
 
         if not gpt_response or not job_id:
             return jsonify({'error': 'GPT 응답과 파일 ID가 필요합니다.'}), 400
@@ -859,7 +871,11 @@ def process_gpt_translation():
         })
 
     except Exception as e:
-        print(f"GPT 번역 처리 오류: {e}")
+        import traceback
+        import sys
+        print(f"GPT 번역 처리 오류: {e}", file=sys.stderr)
+        print(f"스택 트레이스: {traceback.format_exc()}", file=sys.stderr)
+        sys.stderr.flush()
         return jsonify({'error': f'GPT 번역 처리 중 오류가 발생했습니다: {str(e)}'}), 500
 
 @app.route('/translate-excel', methods=['POST'])
